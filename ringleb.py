@@ -288,6 +288,8 @@ def ringleb_grid_family_output( ring,
       raise ValueError("specify a folder to write to")
 
   if write_config:
+    if not out_folder.is_dir():
+      out_folder.mkdir(parents=True, exist_ok=True)
     write_ringleb_mms_config( ring, out_folder )
     if not (write_grids or write_bcs or plot_grid): return
     
