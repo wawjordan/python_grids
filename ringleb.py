@@ -245,6 +245,28 @@ class ringleb:
     grid['x'][-1,0] = this.xq_min
     return grid
 
+def write_ringleb_mms_config( ring, folder ):
+  filename = Path(Path(folder) / "mms.config").resolve()
+  n_config = 1
+  n_lines  = 1
+  n_inputs = 5
+  input_list = []
+  input_list.append([ring.rho0 * ring.rho_ref,
+                     ring.p0 * ring.rho_ref * ring.a_ref**2,
+                     ring.q_min,
+                     ring.k_min,
+                     ring.k_max,
+                    ]
+                    )
+  with open(filename, "w", encoding="utf-8") as f:
+    f.write("ringleb_flow\n")
+    f.write(f"{n_config} {n_lines} {n_inputs}\n")
+    for i, inputs in enumerate(input_list):
+      f.write(f"{i+1:d}\n")
+      for input in inputs:
+        f.write(f"{input:<.18e} ")
+      f.write("\n")
+
 def ringleb_grid_family_output( ring,
                                 imax,
                                 jmax,
@@ -255,21 +277,27 @@ def ringleb_grid_family_output( ring,
                                 skip2=1, 
                                 prefix='ring',
                                 write_grids=True,
-                                write_bcs=True, 
+                                write_bcs=True,
+                                write_config=True, 
                                 plot_grid=False ):
   import matplotlib.pyplot as plt
   if folder is not None:
     out_folder = ( Path(folder) / 'grids' ).resolve()
   else:
-    if write_grids or write_bcs:
+    if write_grids or write_bcs or write_config:
       raise ValueError("specify a folder to write to")
+
+  if write_config:
+    write_ringleb_mms_config( ring, out_folder )
+    if not (write_grids or write_bcs or plot_grid): return
+    
   if grid_type.lower()=='kq':
     GRID = ring.make_grid_k_q( imax, jmax )
   elif grid_type.lower()=='ps':
     GRID = ring.make_grid_phi_psi( imax, jmax )
   else:
     raise ValueError(f"unrecognized grid_type: {grid_type}\nOptions are 'kq' or 'ps'")
-  
+
   Nfine = [imax,jmax]
   GRID = grid_subset_2D( GRID, [ np.arange(0,Nfine[0],skip1),
                                  np.arange(0,Nfine[1],skip2) ] )
@@ -363,6 +391,7 @@ if __name__ == "__main__":
   imax   = 4097
   jmax   = 1025
   folder='/home/wajordan/ringleb_grids1'
+  write_ringleb_mms_config( ring, folder )
   ringleb_grid_family_output( ring, imax, jmax, levels,
                               folder=folder, 
                               skip1=1,

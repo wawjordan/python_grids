@@ -15,6 +15,7 @@ prefix='ring'
 grid_type='kq'
 write_grids='True'
 write_bcs='True'
+write_config='True'
 plot_grid='False'
 
 my_python_command=\
@@ -37,6 +38,7 @@ skip1=$skip1, \
 skip2=$skip2, \
 write_grids=$write_grids, \
 write_bcs=$write_bcs, \
+write_config=$write_config, \
 plot_grid=$plot_grid )"
 
 echo "$my_python_command"
