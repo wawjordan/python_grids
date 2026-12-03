@@ -19,8 +19,10 @@ class ringleb:
   a_ref:      float = 340.0
   l_ref:      float = 1.0
   l_ref_grid: float = 1.0
+  vmag_ref:   float = 75.0
 
   def __init__( this, 
+                vmag_ref=75.0,
                 q_min=68,
                 k_min=0.6,
                 k_max=1.25,
@@ -39,6 +41,7 @@ class ringleb:
     # L = this.l_ref / this.l_ref_grid
     this.rho_ref    = rho_ref
     this.a_ref      = a_ref
+    this.vmag_ref   = vmag_ref
     this.gamma      = gamma
     this.gm1x2      = (this.gamma - 1.)/2.
     this.q_min      = q_min / this.a_ref
@@ -108,12 +111,78 @@ class ringleb:
 
   def pressure_value(this,q):
     c = this.c_value(q)
-    p = c**(this.gamma/this.gm1x2) / this.gamma
+    p = c**(this.gamma/this.gm1x2)
     return p
 
-  def mach_number(this,q):
+  def mach_number2(this,q):
     M = q**2 / (1. - this.gm1x2 * q**2)
     return M
+
+  def ds_dtheta_psi(this,psi,theta):
+    st  = np.sin(theta)
+    ct  = np.cos(theta)
+    q   = st / psi
+    M2  = this.mach_number2(q)
+    rho = this.rho_value(q)
+    return psi**2 * (1. - M2 * ct**2) / (rho * st**3)
+
+  def pressure_force(this,psi,q0,q1):
+    from scipy.integrate import quad
+    if abs(abs(psi*q0)-1.)<np.finfo(np.float64).eps:
+      t0 = np.sign(psi*q0)*np.pi/2.
+    else:
+      t0 = np.arcsin(psi*q0)
+    if abs(abs(psi*q1)-1.)<np.finfo(np.float64).eps:
+      t1 = np.sign(psi*q1)*np.pi/2.
+    else:
+      t1 = np.arcsin(psi*q1)
+    pds = lambda theta: this.pressure_value(np.sin(theta)/psi) * this.ds_dtheta_psi(psi,theta)
+    f_x = lambda theta: pds(theta) * np.cos(theta+np.pi/2.)
+    f_y = lambda theta: pds(theta) * np.sin(theta+np.pi/2.)
+    Fx  = - this.p0 * quad(f_x,t0,t1,epsabs=1.e-15,epsrel=1.e-16)[0]
+    Fy  = - this.p0 * quad(f_y,t0,t1,epsabs=1.e-15,epsrel=1.e-16)[0]
+    return Fx, Fy
+
+  def sensei_force_coefficients(this,vmag_ref=None,grid_type='kq'):
+    psi_inner = 1./this.k_max
+    psi_outer = 1./this.k_min
+    q0_inner  = this.q_min
+    if grid_type.lower()=='kq':
+      q0_outer = this.q_min
+    elif grid_type.lower()=='ps':
+      theta = np.arcsin(q0_inner*psi_inner)
+      phi = np.cos(theta)/(q0_inner*this.rho_value(q0_inner))
+      x, y = this.x_y_from_phi_psi(phi,psi_inner)
+      q0_outer, _ = this.q_theta_from_x_y(x,y)
+    else:
+      raise ValueError(f"unrecognized grid_type: {grid_type}\nOptions are 'kq' or 'ps'")
+
+    q1_inner = this.k_max
+    q1_outer = this.k_min
+    Fx_inner, Fy_inner = this.pressure_force(psi_inner,q0_inner,q1_inner)
+    Fx_outer, Fy_outer = this.pressure_force(psi_outer,q0_outer,q1_outer)
+    Fx_outer = -Fx_outer
+    Fy_outer = -Fy_outer
+    Fx = Fx_inner + Fx_outer
+    Fy = Fy_inner + Fy_outer
+
+    if vmag_ref is None: vmag_ref = this.vmag_ref
+    scale1 = this.rho_ref * this.a_ref**2 * (this.l_ref / this.l_ref_grid)**2
+    scale2 = 0.5 * this.rho_ref * vmag_ref**2 * this.l_ref
+    scale  = scale1 / scale2
+    Cx = Fx * scale
+    Cy = Fy * scale
+    Axial_jmin  = Fx_inner * scale
+    Axial_jmax  = Fx_outer * scale
+    Normal_jmin = Fy_inner * scale
+    Normal_jmax = Fy_outer * scale
+    return {'Cx':Cx,
+            'Cy':Cy,
+            'Axial_jmin':Axial_jmin,
+            'Axial_jmax':Axial_jmax,
+            'Normal_jmin':Normal_jmin,
+            'Normal_jmax':Normal_jmax,
+    }
 
   def psi_from_x_q(this,x,q):
     rho = this.rho_value(q)
@@ -229,7 +298,7 @@ class ringleb:
     grid['jmax'] = N_j
     psi_0 = 1. / np.linspace( this.k_max, this.k_min, N_j )
     Q   = np.zeros((N_i,N_j))
-    PSI0 = np.zeros((N_i,N_j))
+    # PSI0 = np.zeros((N_i,N_j))
     PSI = np.tile(psi_0,(N_i,1))
     # for i in range(N_i):
     #   PSI0[i,:] = psi_0
@@ -244,28 +313,52 @@ class ringleb:
     grid['x'][0,-1] = this.xk_min
     grid['x'][-1,0] = this.xq_min
     return grid
-
-def write_ringleb_mms_config( ring, folder ):
-  filename = Path(Path(folder) / "mms.config").resolve()
-  n_config = 1
-  n_lines  = 1
-  n_inputs = 5
-  input_list = []
-  input_list.append([ring.rho0 * ring.rho_ref,
-                     ring.p0 * ring.rho_ref * ring.a_ref**2,
-                     ring.q_min,
-                     ring.k_min,
-                     ring.k_max,
-                    ]
-                    )
-  with open(filename, "w", encoding="utf-8") as f:
-    f.write("ringleb_flow\n")
-    f.write(f"{n_config} {n_lines} {n_inputs}\n")
-    for i, inputs in enumerate(input_list):
-      f.write(f"{i+1:d}\n")
-      for input in inputs:
-        f.write(f"{input:<.18e} ")
+  
+  def write_info(this,folder,file_name="mms.info",vmag_ref=None,grid_type='kq'):
+    def _fmt(v): # formats values for printing
+      if v is True:  return 'T' # boolean .true.
+      if v is False: return 'F' # boolean .false.
+      if isinstance(v, (list, tuple)): # comma-separated list
+          return ','.join(_fmt(x) for x in v)
+      if isinstance(v, str) and not (v and v[0] in "'\""):
+          return f'"{v}"' # add appropriate quotes to strings
+      return str(v)
+    result = this.sensei_force_coefficients(vmag_ref=vmag_ref,grid_type=grid_type)
+    ring   = this.__dict__
+    filename = Path(Path(folder) / file_name).resolve()
+    with open(filename, "w", encoding="utf-8") as f:
+      f.write('ringleb_flow\n')
+      for k, v in ring.items():
+        f.write(f"{k}={_fmt(v)}\n")
       f.write("\n")
+      f.write(f"grid_type={grid_type}\n")
+      f.write("\n")
+      for k, v in result.items():
+        f.write(f"{k}={v:<.18e}\n")
+
+  def write_ringleb_mms_config( this, folder, file_name="mms.config" ):
+    filename = Path(Path(folder) / file_name).resolve()
+    n_config = 1
+    n_lines  = 1
+    n_inputs = 5
+    input_list = []
+    input_list.append([this.rho0 * this.rho_ref,
+                      this.p0 * this.rho_ref * this.a_ref**2,
+                      this.q_min,
+                      this.k_min,
+                      this.k_max,
+                      ]
+                      )
+    with open(filename, "w", encoding="utf-8") as f:
+      f.write("ringleb_flow\n")
+      f.write(f"{n_config} {n_lines} {n_inputs}\n")
+      for i, inputs in enumerate(input_list):
+        f.write(f"{i+1:d}\n")
+        for input in inputs:
+          f.write(f"{input:<.18e} ")
+        f.write("\n")
+
+
 
 def ringleb_grid_family_output( ring,
                                 imax,
@@ -278,20 +371,28 @@ def ringleb_grid_family_output( ring,
                                 prefix='ring',
                                 write_grids=True,
                                 write_bcs=True,
-                                write_config=True, 
+                                write_config=True,
+                                write_info=True, 
                                 plot_grid=False ):
   import matplotlib.pyplot as plt
   if folder is not None:
     out_folder = ( Path(folder) / 'grids' ).resolve()
   else:
-    if write_grids or write_bcs or write_config:
+    if write_grids or write_bcs or write_config or write_info:
       raise ValueError("specify a folder to write to")
 
   if write_config:
     if not out_folder.is_dir():
       out_folder.mkdir(parents=True, exist_ok=True)
-    write_ringleb_mms_config( ring, out_folder )
-    if not (write_grids or write_bcs or plot_grid): return
+    ring.write_ringleb_mms_config( out_folder )
+
+  if write_info:
+    if not out_folder.is_dir():
+      out_folder.mkdir(parents=True, exist_ok=True)
+    ring.write_info( out_folder )
+  
+  
+  if not (write_grids or write_bcs or plot_grid): return
     
   if grid_type.lower()=='kq':
     GRID = ring.make_grid_k_q( imax, jmax )
@@ -388,12 +489,19 @@ def p2d_out(GRID,filename):
     np.savetxt(f, np.ravel(GRID['y'],order='F'), delimiter='\n' )
 
 if __name__ == "__main__":
-  ring = ringleb(xk_min=-1.0,xk_max=0.0,xq_min=2.0)
+  ring = ringleb( xk_min=-1.0,
+                  xk_max=0.0,
+                  xq_min=2.0,
+                  a_ref=374.165738677,
+                  vmag_ref=75.0,
+                  )
+  
   levels = np.arange(0,6)
   imax   = 4097
   jmax   = 1025
   folder='/home/wajordan/ringleb_grids1'
-  write_ringleb_mms_config( ring, folder )
+  # ring.write_ringleb_mms_config( folder )
+  # ring.write_info( folder )
   ringleb_grid_family_output( ring, imax, jmax, levels,
                               folder=folder, 
                               skip1=1,
@@ -402,4 +510,6 @@ if __name__ == "__main__":
                               grid_type='kq',
                               write_grids=True,
                               write_bcs=True,
+                              write_config=True,
+                              write_info=True,
                               plot_grid=False   )
