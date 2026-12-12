@@ -423,28 +423,26 @@ class parabola_flow:
       for k, v in result.items():
         f.write(f"{k}={v:<.18e}\n")
 
-  def write_mms_config( this, folder, constant_density=True, file_name="mms.config" ):
+  def write_mms_config( this, folder, file_name="mms.config" ):
     filename = Path(Path(folder) / file_name).resolve()
-    n_config = 1
+    n_config = 2
     n_lines  = 1
     n_inputs = 5
     input_list = []
-    if constant_density:
-      input_list.append([this.rho_inf * this.rho_ref,
-                        this.p_inf * this.rho_ref * this.a_ref**2,
-                        this.v_inf * this.a_ref,
-                        this.r_LE * this.l_ref / this.l_ref_grid,
-                        1.,
-                        ]
-                        )
-    else:
-      input_list.append([this.rho0 * this.rho_ref,
-                        this.p0 * this.rho_ref * this.a_ref**2,
-                        this.v_inf * this.a_ref,
-                        this.r_LE * this.l_ref / this.l_ref_grid,
-                        -1.
-                        ]
-                        )
+    input_list.append([this.rho_inf * this.rho_ref,
+                      this.p_inf * this.rho_ref * this.a_ref**2,
+                      this.v_inf * this.a_ref,
+                      this.r_LE * this.l_ref / this.l_ref_grid,
+                      1.,
+                      ]
+                      )
+    input_list.append([this.rho0 * this.rho_ref,
+                      this.p0 * this.rho_ref * this.a_ref**2,
+                      this.v_inf * this.a_ref,
+                      this.r_LE * this.l_ref / this.l_ref_grid,
+                      -1.
+                      ]
+                      )
     with open(filename, "w", encoding="utf-8") as f:
       f.write("parabola_flow\n")
       f.write(f"{n_config} {n_lines} {n_inputs}\n")
@@ -491,7 +489,7 @@ def parabola_param_grids( N_fine,
                       rho_ref = 1.0,
                       )
     grid_folder = f"grid_{i:02d}"
-    parabola_grid_family_output( p,
+    parabola_grid_family_output(p,
                                 N_fine,
                                 levels,
                                 grid_type='unit',
@@ -501,7 +499,7 @@ def parabola_param_grids( N_fine,
                                 skip1=1,
                                 skip2=1, 
                                 prefix='parab',
-                                write_grids=True,
+                                write_grids=False,
                                 write_bcs=True,
                                 write_config=False,
                                 write_info=False, 
@@ -515,6 +513,8 @@ def parabola_param_grids( N_fine,
                   file_name='mms_2.info',
                   constant_density=False,
                   grid_type='unit' )
+    p.write_mms_config( out_folder )
+    
 
 
 def parabola_grid_family_output(p,
@@ -543,7 +543,7 @@ def parabola_grid_family_output(p,
   if write_config:
     if not out_folder.is_dir():
       out_folder.mkdir(parents=True, exist_ok=True)
-    p.write_mms_config( out_folder, constant_density=constant_density )
+    p.write_mms_config( out_folder )
 
   if write_info:
     if not out_folder.is_dir():
@@ -615,12 +615,14 @@ if __name__ == "__main__":
   # radii = 1./np.arange(16,1,step=-1)
   radii = 1./(2.**np.arange(4,-5,step=-1))
   
-  N_fine = 1025
+  
   levels = [0,1,2,3,4,5]
   folder = 'grids'
-  # ax = parabola_param_grids(radii,
-  #                           N_fine,
+
+  # N_fine = 65
+  # ax = parabola_param_grids(N_fine,
   #                           levels,
+  #                           radii,
   #                           folder,
   #                           debug_plot=True)
   # plt.axis('equal')
@@ -629,6 +631,8 @@ if __name__ == "__main__":
   # ax.format_coord = format_coord
   # plt.show(block=False)
   # dumb = 1
+
+  N_fine = 1025
   ax = parabola_param_grids(N_fine,
                             levels,
                             radii,
