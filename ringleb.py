@@ -336,7 +336,7 @@ class ringleb:
       for k, v in result.items():
         f.write(f"{k}={v:<.18e}\n")
 
-  def write_ringleb_mms_config( this, folder, file_name="mms.config" ):
+  def write_mms_config( this, folder, file_name="mms.config" ):
     filename = Path(Path(folder) / file_name).resolve()
     n_config = 1
     n_lines  = 1
@@ -374,6 +374,7 @@ def ringleb_grid_family_output( ring,
                                 write_config=True,
                                 write_info=True, 
                                 plot_grid=False ):
+  from common_grid_utils import SENSEI_BC_write, grid_subset_2D, p2d_out
   import matplotlib.pyplot as plt
   if folder is not None:
     out_folder = ( Path(folder) / 'grids' ).resolve()
@@ -384,13 +385,12 @@ def ringleb_grid_family_output( ring,
   if write_config:
     if not out_folder.is_dir():
       out_folder.mkdir(parents=True, exist_ok=True)
-    ring.write_ringleb_mms_config( out_folder )
+    ring.write_mms_config( out_folder )
 
   if write_info:
     if not out_folder.is_dir():
       out_folder.mkdir(parents=True, exist_ok=True)
     ring.write_info( out_folder )
-  
   
   if not (write_grids or write_bcs or plot_grid): return
     
@@ -451,43 +451,6 @@ def ringleb_grid_family_output( ring,
         SENSEI_BC_write( N, idx_list, bc_id_list, additional_inputs, filename)
 
 
-def SENSEI_BC_write( N, idx_list, bc_id_list, additional_inputs, filename ):
-  N_bcs = len(bc_id_list)
-  # intfmt = ' %-5d';{i:5d}
-  # fltfmt = ' %-.16g';{i:.18e}
-  with open(filename,'w', encoding="utf-8") as f:
-    f.write("1\n")
-    f.write("1\n")
-    for n in N:
-      f.write( f" {n:<5d}")
-    f.write("\n")
-    f.write("A\n")
-    f.write(f"{N_bcs:<5d}\n")
-    for n in range(N_bcs):
-      f.write(f"bc{n+1:d}  ")
-      for idx in idx_list[n]:
-        f.write(f" {idx:<5d}")
-      f.write(f" {bc_id_list[n]:<5d}")
-      for input in additional_inputs[n]:
-        f.write(f" {input:<.18e}")
-      f.write("\n")
-
-
-def grid_subset_2D(GRID,small_ind):
-  GRID2 = deepcopy(GRID)
-  GRID2['x'] = GRID2['x'][np.ix_(*small_ind)]
-  GRID2['y'] = GRID2['y'][np.ix_(*small_ind)]
-  GRID2['imax'] = len(small_ind[0])
-  GRID2['jmax'] = len(small_ind[1])
-  return GRID2
-
-def p2d_out(GRID,filename):
-  np.ravel(GRID['x'],order='F')
-  with open(filename, "w", encoding="utf-8") as f:
-    f.write(f"{GRID['imax']} {GRID['jmax']}\n")
-    np.savetxt(f, np.ravel(GRID['x'],order='F'), delimiter='\n' )
-    np.savetxt(f, np.ravel(GRID['y'],order='F'), delimiter='\n' )
-
 if __name__ == "__main__":
   ring = ringleb( xk_min=-1.0,
                   xk_max=0.0,
@@ -500,7 +463,7 @@ if __name__ == "__main__":
   imax   = 4097
   jmax   = 1025
   folder='/home/wajordan/ringleb_grids1'
-  # ring.write_ringleb_mms_config( folder )
+  # ring.write_mms_config( folder )
   # ring.write_info( folder )
   ringleb_grid_family_output( ring, imax, jmax, levels,
                               folder=folder, 

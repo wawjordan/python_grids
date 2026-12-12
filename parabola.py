@@ -2,6 +2,7 @@ import numpy as np
 from pathlib import Path
 from copy import deepcopy
 from scipy.optimize import root_scalar
+from scipy.integrate import quad
 class parabola_flow:
   r_LE:       float = 1.0
   eta_0:      float = 1.0
@@ -16,21 +17,17 @@ class parabola_flow:
   a_ref:      float = 340.0
   l_ref:      float = 1.0
   l_ref_grid: float = 1.0
-  vmag_ref:   float = 75.0
 
   def __init__( this, 
                 r_LE=1.0,
                 rho_inf=1.0,
                 v_inf=1.0,
                 p_inf=100000.0,
-                rho0=1.0,
-                p0=100000.0,
                 gamma=1.4,
                 rho_ref=1.0,
                 a_ref=340.0,
                 l_ref=1.0,
-                l_ref_grid=1.0,
-                vmag_ref=75.0, ):
+                l_ref_grid=1.0,):
     this.l_ref = l_ref
     this.l_ref_grid = l_ref_grid
     L = this.l_ref / this.l_ref_grid
@@ -38,10 +35,10 @@ class parabola_flow:
     this.eta_0      = np.sqrt( this.r_LE )
     this.rho_ref    = rho_ref
     this.a_ref      = a_ref
-    this.vmag_ref   = vmag_ref
     this.gamma      = gamma
     gxgm1 = this.gamma/(this.gamma-1.)
     this.v_inf      = v_inf / this.a_ref
+    this.rho_inf    = rho_inf / this.rho_ref
     this.p_inf      = p_inf / (this.rho_ref * this.a_ref**2)
     m_inf = this.v_inf / np.sqrt(this.gamma*this.p_inf/this.rho_inf)
     base = 1. + 0.5*(this.gamma - 1.) * m_inf**2
@@ -99,6 +96,29 @@ class parabola_flow:
     ni =  np.sign(y) * np.sqrt( y**2 / (r2 + y**2) )
     return nr + 1.j *ni
 
+  def diff_arc_length_y( this, y ):
+      return np.sqrt( 1. + (y / this.r_LE)**2 )
+          
+  def arc_length( this, x):
+    xi = np.sqrt(2.*x)
+    return 0.5*( xi * np.sqrt( xi**2 + this.eta_0**2 ) + this.eta_0**2 * np.arcsinh(xi / this.eta_0 ) )
+
+  def arc_length_segment( this, x0, x1 ):
+    return this.arc_length(x1) - this.arc_length(x0)
+
+  def arc_length_param_x(this,x_max,N,F):
+    # options = optimset('TolFun',1e-15,'TolX',1e-17);
+    x  = np.zeros(N)
+    t  = np.linspace(0.,1.,num=N)
+    x[0]  = 0.
+    x[N-1] = x_max
+    L_total = this.arc_length( x_max )
+    dL = (F(1.)-F(0.)) / L_total
+    for i in np.arange(1,N-1):
+      ftmp = lambda xsi: F(t[i])-F(t[i-1]) - dL * this.arc_length_segment(x[i-1],xsi)
+      x[i] = root_scalar( ftmp, bracket=[0,x_max], xtol=1e-15, rtol=1e-14, maxiter=200 ).root
+    return x
+
   def complex_velocity( this, zeta ):
     return this.v_inf * ( 1. - 1.j * this.eta_0 / zeta )
 
@@ -138,28 +158,66 @@ class parabola_flow:
     w  = this.complex_velocity( this.zeta_from_z(x + 1.j*y) ) 
     return this.rho0 * ( 1. - np.abs(w)**2 / (2.*this.h0) )**( 1. / (this.gamma-1.) )
 
-  def diff_arc_length_y( this, y ):
-    return np.sqrt( 1. + (y / this.r_LE)**2 )
-        
-  def arc_length( this, x):
-    xi = np.sqrt(2.*x)
-    return 0.5*( xi * np.sqrt( xi**2 + this.eta_0**2 ) + this.eta_0**2 * np.arcsinh(xi / this.eta_0 ) )
+  def sensei_force_coefficients( this, xmax, half=False, constant_density=True ):
+    """constant density solution: surface integral of pressure force resolved in y-direction (quadrant 1)"""
+    def half_axial_force( this, x ):
+        """constant density solution: surface integral of pressure force resolved in x-direction (quadrant 1)"""
+        # dFx = lambda y: ( this.pressure( this.x_from_y(y), y )
+        #                 * this.diff_arc_length_y(y)
+        #                 * np.real( this.cmplx_normal(y) ) )
+        # return quad( dFx, 0., this.y_from_x(x), epsabs=1.e-15, epsrel=1.e-16 )[0]
+        qinf = 0.5 * this.rho_inf * this.v_inf**2
+        pinf = this.p_inf
+        yxr = this.y_from_x(x) / this.r_LE
+        r   = this.r_LE
+        return ( pinf + qinf ) * r * yxr - qinf * r * ( yxr - np.atan(yxr) )
+    
+    def half_normal_force( this, x ):
+      """constant density solution: surface integral of pressure force resolved in y-direction (quadrant 1)"""
+      dFy = lambda y: ( this.pressure( this.x_from_y(y), y )
+                      * this.diff_arc_length_y(y)
+                      * np.imag( this.cmplx_normal(y) ) )
+      return quad( dFy, 0., this.y_from_x(x), epsabs=1.e-15, epsrel=1.e-16 )[0]
 
-  def arc_length_segment( this, x0, x1 ):
-    return this.arc_length(x1) - this.arc_length(x0)
+    def half_axial_force_h( this, x ):
+      """constant stagnation enthalpy solution: surface integral of pressure force resolved in x-direction (quadrant 1)"""
+      dFx = lambda y: ( this.pressure_h( this.x_from_y(y), y )
+                      * this.diff_arc_length_y(y)
+                      * np.real( this.cmplx_normal(y) ) )
+      return quad( dFx, 0., this.y_from_x(x), epsabs=1.e-15, epsrel=1.e-16 )[0]
+    
+    def half_normal_force_h( this, x ):
+      """constant stagnation enthalpy solution: surface integral of pressure force resolved in y-direction (quadrant 1)"""
+      dFy = lambda y: ( this.pressure_h( this.x_from_y(y), y )
+                      * this.diff_arc_length_y(y)
+                      * np.imag( this.cmplx_normal(y) ) )
+      return quad( dFy, 0., this.y_from_x(x), epsabs=1.e-15, epsrel=1.e-16 )[0]
 
-  def arc_length_param_x(this,x_max,N,F):
-    # options = optimset('TolFun',1e-15,'TolX',1e-17);
-    x  = np.zeros(N)
-    t  = np.linspace(0.,1.,num=N)
-    x[0]  = 0.
-    x[N-1] = x_max
-    L_total = this.arc_length( x_max )
-    dL = (F(1.)-F(0.)) / L_total
-    for i in np.arange(1,N-1):
-      ftmp = lambda xsi: F(t[i])-F(t[i-1]) - dL * this.arc_length_segment(x[i-1],xsi)
-      x[i] = root_scalar( ftmp, bracket=[0,x_max], xtol=1e-15, rtol=1e-14, maxiter=200 ).root
-    return x
+
+    if constant_density:
+      Fx = half_axial_force( this, xmax )
+      Fy = half_normal_force( this, xmax )
+    else:
+      Fx = half_axial_force_h( this, xmax )
+      Fy = half_normal_force_h( this, xmax )
+
+    if half:
+      Fx = 2.*Fx
+      Fy = 0.
+
+    scale1 = this.rho_ref * this.a_ref**2 * (this.l_ref / this.l_ref_grid)**2
+    scale2 = 0.5 * this.rho_ref * this.v_inf**2 * this.l_ref
+    scale  = scale1 / scale2
+    Cx = Fx * scale
+    Cy = Fy * scale
+    Axial_jmin  = Cx
+    Normal_jmin = Cy
+    return {'Cx':Cx,
+            'Cy':Cy,
+            'Axial_jmin':Axial_jmin,
+            'Normal_jmin':Normal_jmin,
+    }
+
 
   @staticmethod
   def geomspace( N, xmin, xmax, dx0 ):
@@ -216,7 +274,8 @@ class parabola_flow:
     grid['y'][N2-1,:] = 0.
 
     return grid
-  def parabolic_grid( this, n_theta, n_r, bd1, bd2, AR ):
+  
+  def parabolic_grid_dist( this, n_theta, n_r, bd1, bd2, AR ):
     grid = {}
     grid['imax'] = n_theta
     grid['jmax'] = n_r
@@ -258,11 +317,6 @@ class parabola_flow:
     # use a geometric distribution to fill the space
     eta,_,_ = p.geomspace( n_r, eta0, eta_1, deta_0 )
 
-
-    eta = np.linspace(this.eta_0,this.eta_0+2.*xi1,num=n_r)
-
-
-
     # generate stretched Cartesian mesh in computational space
     XI,ETA = np.meshgrid( xi, eta, indexing='ij' )
     ZETA = XI + 1.j * ETA
@@ -296,7 +350,7 @@ class parabola_flow:
 
     # generate xi-spacing
     xi0  = 0.
-    xi1  = 7.
+    xi1  = 7. * this.eta_0
 
     # generate eta-spacing
     eta1 = 15. * this.eta_0
@@ -325,6 +379,170 @@ class parabola_flow:
     
     return grid
 
+  def write_info( this,
+                  folder,
+                  file_name="mms.info",
+                  constant_density=True,
+                  half=False,
+                  grid_type='unit'):
+    def _fmt(v): # formats values for printing
+      if v is True:  return 'T' # boolean .true.
+      if v is False: return 'F' # boolean .false.
+      if isinstance(v, (list, tuple)): # comma-separated list
+          return ','.join(_fmt(x) for x in v)
+      if isinstance(v, str) and not (v and v[0] in "'\""):
+          return f'"{v}"' # add appropriate quotes to strings
+      return str(v)
+
+    if grid_type.lower()=='unit':
+      xi  = 0.5 / this.eta_0
+      eta = this.eta_0
+      xmax   = np.real( this.z_from_zeta( xi + 1.j*eta ) )
+    elif grid_type.lower()=='ref':
+      xi  = 7. * this.eta_0
+      eta = this.eta_0
+      xmax   = np.real( this.z_from_zeta( xi + 1.j*eta ) )
+    else:
+      raise ValueError(f"unrecognized grid_type: {grid_type.lower()}\nOptions are 'unit' or 'ref'")
+
+    result = this.sensei_force_coefficients(xmax,
+                                            constant_density=constant_density,
+                                            half=half)
+    p = this.__dict__
+    filename = Path(Path(folder) / file_name).resolve()
+    with open(filename, "w", encoding="utf-8") as f:
+      f.write('parabola_flow\n')
+      for k, v in p.items():
+        f.write(f"{k}={_fmt(v)}\n")
+      f.write("\n")
+      f.write(f"grid_type={grid_type}\n")
+      f.write("\n")
+      for k, v in result.items():
+        f.write(f"{k}={v:<.18e}\n")
+
+  def write_mms_config( this, folder, constant_density=True, file_name="mms.config" ):
+    filename = Path(Path(folder) / file_name).resolve()
+    n_config = 1
+    n_lines  = 1
+    n_inputs = 5
+    input_list = []
+    if constant_density:
+      input_list.append([this.rho_inf * this.rho_ref,
+                        this.p_inf * this.rho_ref * this.a_ref**2,
+                        this.v_inf * this.a_ref,
+                        this.r_LE * this.l_ref / this.l_ref_grid,
+                        1.,
+                        ]
+                        )
+    else:
+      input_list.append([this.rho0 * this.rho_ref,
+                        this.p0 * this.rho_ref * this.a_ref**2,
+                        this.v_inf * this.a_ref,
+                        this.r_LE * this.l_ref / this.l_ref_grid,
+                        -1.
+                        ]
+                        )
+    with open(filename, "w", encoding="utf-8") as f:
+      f.write("parabola_flow\n")
+      f.write(f"{n_config} {n_lines} {n_inputs}\n")
+      for i, inputs in enumerate(input_list):
+        f.write(f"{i+1:d}\n")
+        for input in inputs:
+          f.write(f"{input:<.18e} ")
+        f.write("\n")
+
+def ringleb_grid_family_output( p,
+                                N,
+                                levels,
+                                grid_type='unit',
+                                constant_density=True,
+                                folder=None,
+                                skip1=1,
+                                skip2=1, 
+                                prefix='parab',
+                                write_grids=True,
+                                write_bcs=True,
+                                write_config=True,
+                                write_info=True, 
+                                plot_grid=False ):
+  from common_grid_utils import SENSEI_BC_write, grid_subset_2D, p2d_out
+  import matplotlib.pyplot as plt
+  if folder is not None:
+    out_folder = ( Path(folder) / 'grids' ).resolve()
+  else:
+    if write_grids or write_bcs or write_config or write_info:
+      raise ValueError("specify a folder to write to")
+
+  if write_config:
+    if not out_folder.is_dir():
+      out_folder.mkdir(parents=True, exist_ok=True)
+    p.write_mms_config( out_folder, constant_density=constant_density )
+
+  if write_info:
+    if not out_folder.is_dir():
+      out_folder.mkdir(parents=True, exist_ok=True)
+    p.write_info( out_folder,
+                  constant_density=constant_density,
+                  grid_type=grid_type )
+
+  if not (write_grids or write_bcs or plot_grid): return
+    
+  if grid_type.lower()=='unit':
+    GRID = p.parabolic_grid_unit_aspect( N )
+  elif grid_type.lower()=='ref':
+    GRID = p.parabolic_grid_reference( N )
+  else:
+    raise ValueError(f"unrecognized grid_type: {grid_type.lower()}\nOptions are 'unit' or 'ref'")
+
+  Nfine = [N,N]
+  GRID = grid_subset_2D( GRID, [ np.arange(0,Nfine[0],skip1),
+                                 np.arange(0,Nfine[1],skip2) ] )
+  Nfine = [GRID['imax'],GRID['jmax']]
+  if plot_grid:
+    s1 = levels[-1]
+    s2 = levels[-1]
+    off = 0 # use this to double check handedness
+    x = GRID['x'][0:Nfine[0]-off:2**s1, 0::2**s2]
+    y = GRID['y'][0:Nfine[0]-off:2**s1, 0::2**s2]
+    ax = plt.gca()
+    ax.plot( x, y, color='k' )
+    ax.plot( np.transpose(x), np.transpose(y), color='k' )
+    plt.show(block=False)
+    plt.axis('equal')
+    dumb = 1
+
+  bc_id_list  = [201,201,-200,-200]
+
+  n_levels = len(levels)
+  if write_grids or write_bcs:
+    for j in range(n_levels):
+      s = 2**levels[j]
+      print(f"writing level {j+1:d} of {n_levels:d}")
+      GRID2 = grid_subset_2D( GRID, [ np.arange(0,Nfine[0],s),
+                                      np.arange(0,Nfine[1],s) ] )
+      jobfmt     = "_" + prefix + f"{GRID2['imax']:04d}x{GRID2['jmax']:04d}"
+      foldername = Path(out_folder / jobfmt )
+      foldername.mkdir(parents=True, exist_ok=True)
+      filename = (Path(foldername) / (prefix + '.grd')).resolve()
+      if write_grids:
+        p2d_out(GRID2,filename)
+      Ni = [ 1, int((GRID['imax'] - 1)/s + 1) ]
+      Nj = [ 1, int((GRID['jmax'] - 1)/s + 1) ]
+      N  = [ GRID2['imax'], GRID2['jmax'] ]
+      idx_list = []
+      idx_list.append([ Ni[0], Ni[1],  Nj[0], Nj[0] ])
+      idx_list.append([ Ni[0], Ni[1],  Nj[1], Nj[1] ])
+      idx_list.append([ Ni[0], Ni[0],  Nj[0], Nj[1] ])
+      idx_list.append([ Ni[1], Ni[1],  Nj[0], Nj[1] ])
+      additional_inputs = []
+      additional_inputs.append([])
+      additional_inputs.append([])
+      additional_inputs.append([])
+      additional_inputs.append([])
+      filename = ( Path(foldername) / (prefix + '.bc')).resolve()
+      if write_bcs:
+        SENSEI_BC_write( N, idx_list, bc_id_list, additional_inputs, filename)
+
 
 if __name__ == "__main__":
   import matplotlib.pyplot as plt
@@ -335,7 +553,6 @@ if __name__ == "__main__":
                     p_inf   = 100000.0,
                     v_inf   = 75.0,
                     a_ref   = 374.165738677,
-                    vmag_ref= 68.0,
                     )
   # grid = p.parabolic_grid(65,65,0.3*p.r_LE,0.01*p.r_LE,1)
   # grid = p.parabolic_grid_reference(9)
