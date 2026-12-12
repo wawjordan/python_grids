@@ -170,7 +170,7 @@ class parabola_flow:
         pinf = this.p_inf
         yxr = this.y_from_x(x) / this.r_LE
         r   = this.r_LE
-        return ( pinf + qinf ) * r * yxr - qinf * r * ( yxr - np.atan(yxr) )
+        return ( pinf + qinf ) * r * yxr - qinf * r * ( yxr - np.arctan(yxr) )
     
     def half_normal_force( this, x ):
       """constant density solution: surface integral of pressure force resolved in y-direction (quadrant 1)"""
@@ -206,7 +206,10 @@ class parabola_flow:
       Fy = 0.
 
     scale1 = this.rho_ref * this.a_ref**2 * (this.l_ref / this.l_ref_grid)**2
-    scale2 = 0.5 * this.rho_ref * this.v_inf**2 * this.l_ref
+    # scale2 = 0.5 * this.rho_ref * this.v_inf**2 * this.l_ref
+    vmag = this.v_inf * this.a_ref
+    scale2 = 0.5 * this.rho_ref * vmag**2 * this.l_ref
+    
     scale  = scale1 / scale2
     Cx = Fx * scale
     Cy = Fy * scale
@@ -451,12 +454,76 @@ class parabola_flow:
           f.write(f"{input:<.18e} ")
         f.write("\n")
 
-def ringleb_grid_family_output( p,
+
+def parabola_param_grids( N_fine,
+                          levels,
+                          radii,
+                          folder,
+                          debug_plot=False):
+  import matplotlib.pyplot as plt
+  import itertools
+  if debug_plot:
+    colors = ["#1171BE","#DD5400","#EDB120","#8516D1","#3BAA32","#2FBEEF","#D1048B"]
+    cyc    = itertools.cycle(colors)
+    ax = plt.gca()
+    for i, r in enumerate(radii):
+      p = parabola_flow(r_LE=r,
+                        rho_inf = 1.0,
+                        p_inf   = 100000.0,
+                        v_inf   = 75.0,
+                        a_ref   = 374.165738677,
+                        rho_ref = 1.0,
+                        )
+      grid = p.parabolic_grid_unit_aspect(N_fine)
+      x = grid['x']
+      y = grid['y']
+      color = next(cyc)
+      ax.plot( x, y, color=color )
+      ax.plot( np.transpose(x), np.transpose(y), color=color )
+    return ax
+
+  for i, r in enumerate(radii):
+    p = parabola_flow(r_LE=r,
+                      rho_inf = 1.0,
+                      p_inf   = 100000.0,
+                      v_inf   = 75.0,
+                      a_ref   = 374.165738677,
+                      rho_ref = 1.0,
+                      )
+    grid_folder = f"grid_{i:02d}"
+    parabola_grid_family_output( p,
+                                N_fine,
+                                levels,
+                                grid_type='unit',
+                                constant_density=True,
+                                folder=folder,
+                                grid_folder=grid_folder,
+                                skip1=1,
+                                skip2=1, 
+                                prefix='parab',
+                                write_grids=True,
+                                write_bcs=True,
+                                write_config=False,
+                                write_info=False, 
+                                plot_grid=False )
+    out_folder = ( Path(folder) / grid_folder ).resolve()
+    p.write_info( out_folder,
+                  file_name='mms_1.info',
+                  constant_density=True,
+                  grid_type='unit' )
+    p.write_info( out_folder,
+                  file_name='mms_2.info',
+                  constant_density=False,
+                  grid_type='unit' )
+
+
+def parabola_grid_family_output(p,
                                 N,
                                 levels,
                                 grid_type='unit',
                                 constant_density=True,
                                 folder=None,
+                                grid_folder='grids',
                                 skip1=1,
                                 skip2=1, 
                                 prefix='parab',
@@ -468,7 +535,7 @@ def ringleb_grid_family_output( p,
   from common_grid_utils import SENSEI_BC_write, grid_subset_2D, p2d_out
   import matplotlib.pyplot as plt
   if folder is not None:
-    out_folder = ( Path(folder) / 'grids' ).resolve()
+    out_folder = ( Path(folder) / grid_folder ).resolve()
   else:
     if write_grids or write_bcs or write_config or write_info:
       raise ValueError("specify a folder to write to")
@@ -511,7 +578,7 @@ def ringleb_grid_family_output( p,
     plt.axis('equal')
     dumb = 1
 
-  bc_id_list  = [201,201,-200,-200]
+  bc_id_list  = [201,-200,-200,-200]
 
   n_levels = len(levels)
   if write_grids or write_bcs:
@@ -543,60 +610,84 @@ def ringleb_grid_family_output( p,
       if write_bcs:
         SENSEI_BC_write( N, idx_list, bc_id_list, additional_inputs, filename)
 
-
 if __name__ == "__main__":
   import matplotlib.pyplot as plt
-  # import matplotlib.ticker as ticker
-  # import matplotlib.patches as patches
-  p = parabola_flow(r_LE    = 1./16.,
-                    rho_inf = 1.0,
-                    p_inf   = 100000.0,
-                    v_inf   = 75.0,
-                    a_ref   = 374.165738677,
-                    )
-  # grid = p.parabolic_grid(65,65,0.3*p.r_LE,0.01*p.r_LE,1)
-  # grid = p.parabolic_grid_reference(9)
-  grid = p.parabolic_grid_unit_aspect(65)
-  x = grid['x']
-  y = grid['y']
-  ax = plt.gca()
-  ax.plot( x, y, color='r' )
-  ax.plot( np.transpose(x), np.transpose(y), color='r' )
-
-
-  p = parabola_flow(r_LE    = 1./4. )
-  grid = p.parabolic_grid_unit_aspect(65)
-  x = grid['x']
-  y = grid['y']
-  ax = plt.gca()
-  ax.plot( x, y, color='g' )
-  ax.plot( np.transpose(x), np.transpose(y), color='g' )
-
-  p = parabola_flow(r_LE    = 1. )
-  grid = p.parabolic_grid_unit_aspect(65)
-  x = grid['x']
-  y = grid['y']
-  ax = plt.gca()
-  ax.plot( x, y, color='b' )
-  ax.plot( np.transpose(x), np.transpose(y), color='b' )
-
-  p = parabola_flow(r_LE    = 4. )
-  grid = p.parabolic_grid_unit_aspect(65)
-  x = grid['x']
-  y = grid['y']
-  ax = plt.gca()
-  ax.plot( x, y, color='k' )
-  ax.plot( np.transpose(x), np.transpose(y), color='k' )
-
-  plt.axis('equal')
-  # ax.set_aspect('equal', adjustable='box')
+  # radii = 1./np.arange(16,1,step=-1)
+  radii = 1./(2.**np.arange(4,-5,step=-1))
   
-  def format_coord(x, y):
-    return f'x={x:1.4f}, y={y:1.4f}'
+  N_fine = 1025
+  levels = [0,1,2,3,4,5]
+  folder = 'grids'
+  # ax = parabola_param_grids(radii,
+  #                           N_fine,
+  #                           levels,
+  #                           folder,
+  #                           debug_plot=True)
+  # plt.axis('equal')
+  # def format_coord(x, y):
+  #   return f'x={x:1.4f}, y={y:1.4f}'
+  # ax.format_coord = format_coord
+  # plt.show(block=False)
+  # dumb = 1
+  ax = parabola_param_grids(N_fine,
+                            levels,
+                            radii,
+                            folder,
+                            debug_plot=False)
 
-  ax.format_coord = format_coord
-  # plt.xlim(-4, 2.25)
-  # plt.ylim(-5,5)
-  plt.show(block=False)
+# if __name__ == "__main__":
+#   import matplotlib.pyplot as plt
+#   # import matplotlib.ticker as ticker
+#   # import matplotlib.patches as patches
+#   p = parabola_flow(r_LE    = 1./16.,
+#                     rho_inf = 1.0,
+#                     p_inf   = 100000.0,
+#                     v_inf   = 75.0,
+#                     a_ref   = 374.165738677,
+#                     )
+#   # grid = p.parabolic_grid(65,65,0.3*p.r_LE,0.01*p.r_LE,1)
+#   # grid = p.parabolic_grid_reference(9)
+#   grid = p.parabolic_grid_unit_aspect(65)
+#   x = grid['x']
+#   y = grid['y']
+#   ax = plt.gca()
+#   ax.plot( x, y, color='r' )
+#   ax.plot( np.transpose(x), np.transpose(y), color='r' )
+
+
+#   p = parabola_flow(r_LE    = 1./4. )
+#   grid = p.parabolic_grid_unit_aspect(65)
+#   x = grid['x']
+#   y = grid['y']
+#   ax = plt.gca()
+#   ax.plot( x, y, color='g' )
+#   ax.plot( np.transpose(x), np.transpose(y), color='g' )
+
+#   p = parabola_flow(r_LE    = 1. )
+#   grid = p.parabolic_grid_unit_aspect(65)
+#   x = grid['x']
+#   y = grid['y']
+#   ax = plt.gca()
+#   ax.plot( x, y, color='b' )
+#   ax.plot( np.transpose(x), np.transpose(y), color='b' )
+
+#   p = parabola_flow(r_LE    = 4. )
+#   grid = p.parabolic_grid_unit_aspect(65)
+#   x = grid['x']
+#   y = grid['y']
+#   ax = plt.gca()
+#   ax.plot( x, y, color='k' )
+#   ax.plot( np.transpose(x), np.transpose(y), color='k' )
+
+#   plt.axis('equal')
+#   # ax.set_aspect('equal', adjustable='box')
   
-  levels = 1
+#   def format_coord(x, y):
+#     return f'x={x:1.4f}, y={y:1.4f}'
+
+#   ax.format_coord = format_coord
+#   # plt.xlim(-4, 2.25)
+#   # plt.ylim(-5,5)
+#   plt.show(block=False)
+  
+#   levels = 1
