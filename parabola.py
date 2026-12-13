@@ -444,7 +444,7 @@ class parabola_flow:
                       ]
                       )
     with open(filename, "w", encoding="utf-8") as f:
-      f.write("parabola_flow\n")
+      f.write("parabola\n")
       f.write(f"{n_config} {n_lines} {n_inputs}\n")
       for i, inputs in enumerate(input_list):
         f.write(f"{i+1:d}\n")
@@ -499,7 +499,7 @@ def parabola_param_grids( N_fine,
                                 skip1=1,
                                 skip2=1, 
                                 prefix='parab',
-                                write_grids=False,
+                                write_grids=True,
                                 write_bcs=True,
                                 write_config=False,
                                 write_info=False, 
